@@ -87,7 +87,7 @@ README и документация описывают текущие измен�
 - README не описывает как уже доступные функции, которых нет в установленной BRAT-версии.
 - Если версия не готова к стабильному релизу, она опубликована как Pre-release, а README это честно отражает.
 
-**Текущее состояние:** версия `1.3.0-beta.1` подготовлена как Pre-release; `package.json`, `manifest.json`, CHANGELOG и README синхронизированы. Остаётся проверить фактическую установку через BRAT на реальном устройстве.
+**Текущее состояние:** версия `1.3.0-beta.1` опубликована как GitHub Pre-release; `package.json`, `manifest.json`, CHANGELOG и README синхронизированы, а checksums release assets совпадают с локальными файлами. Остаётся проверить фактическую установку через BRAT на реальном устройстве.
 
 ### TASK-003 — IDE-подобное слияние конфликтов синхронизации
 
@@ -215,7 +215,7 @@ Publish the next version so users can install it through BRAT and keep the READM
 - The README does not present unreleased features as already available in the BRAT-installed version.
 - If the version is not ready for a stable release, it is published as a Pre-release and the README states this clearly.
 
-**Current state:** version `1.3.0-beta.1` was prepared as a Pre-release; `package.json`, `manifest.json`, the changelog, and README are synchronized. The remaining step is verifying the actual BRAT installation on a real device.
+**Current state:** version `1.3.0-beta.1` was published as a GitHub Pre-release; `package.json`, `manifest.json`, the changelog, and README are synchronized, and release asset checksums match the local files. The remaining step is verifying the actual BRAT installation on a real device.
 
 ### TASK-003 — IDE-style synchronization conflict merging
 
