@@ -37,7 +37,7 @@ ObsYaDisk — плагин для [Obsidian](https://obsidian.md), которы�
 5. В **Settings → Community plugins** обновите список и включите **ObsYaDisk**.
 6. Перейдите в настройки ObsYaDisk, авторизуйтесь и выберите удалённую папку.
 
-BRAT устанавливает последний GitHub Release или Pre-release вместе с `main.js`, `manifest.json` и `styles.css`. Сейчас это версия **1.2.1**. Код из `master`, для которого ещё не опубликован release, через BRAT автоматически не устанавливается — публикация текущей неопубликованной версии отслеживается как [TASK-002](docs/TASKS.md).
+BRAT устанавливает последний GitHub Release или Pre-release вместе с `main.js`, `manifest.json` и `styles.css`. Сейчас это pre-release **1.3.0-beta.1** с IDE-подобным слиянием конфликтов, обозревателем папок и мобильным индикатором синхронизации. Он опубликован как Pre-release, потому что проверка на реальных desktop/mobile установках ещё продолжается.
 
 Для обновления используйте команду **BRAT: Check for updates to all beta plugins and UPDATE**. Замораживание версии через frozen release требуется только для специальных сценариев.
 

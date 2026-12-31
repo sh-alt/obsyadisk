@@ -1,6 +1,6 @@
 {
 	"name": "obsyadisk",
-	"version": "1.2.1",
+	"version": "1.3.0-beta.1",
 	"description": "Obsidian plugin for Yandex.Disk sync with git-based versioning",
 	"main": "main.js",
 	"scripts": {

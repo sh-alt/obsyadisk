@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0-beta.1] - 2026-12-31
+
 ### Added
 
 - IDE-style three-way text merge with automatic clean merges, per-block current/incoming/both-in-either-order choices, and persisted common-base snapshots.

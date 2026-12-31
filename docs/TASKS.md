@@ -55,9 +55,10 @@ Obsidian на mobile не даёт тех же возможностей пост
 
 ### TASK-002 — Публикация текущей версии через BRAT
 
-- **Статус:** Open
+- **Статус:** In progress
 - **Приоритет:** High
 - **Создано:** 2026-11-08
+- **Начата:** 2026-12-31
 - **Область:** release / distribution
 
 #### Проблема
@@ -85,6 +86,8 @@ README и документация описывают текущие измен�
 - Версии в релизе, `package.json` и `manifest.json` совпадают.
 - README не описывает как уже доступные функции, которых нет в установленной BRAT-версии.
 - Если версия не готова к стабильному релизу, она опубликована как Pre-release, а README это честно отражает.
+
+**Текущее состояние:** версия `1.3.0-beta.1` подготовлена как Pre-release; `package.json`, `manifest.json`, CHANGELOG и README синхронизированы. Остаётся проверить фактическую установку через BRAT на реальном устройстве.
 
 ### TASK-003 — IDE-подобное слияние конфликтов синхронизации
 
@@ -180,9 +183,10 @@ Obsidian mobile does not provide the same persistent status-bar affordances as d
 
 ### TASK-002 — Publish the current version through BRAT
 
-- **Status:** Open
+- **Status:** In progress
 - **Priority:** High
 - **Created:** 2026-11-08
+- **Started:** 2026-12-31
 - **Area:** release / distribution
 
 #### Problem
@@ -210,6 +214,8 @@ Publish the next version so users can install it through BRAT and keep the READM
 - Versions in the release, `package.json`, and `manifest.json` match.
 - The README does not present unreleased features as already available in the BRAT-installed version.
 - If the version is not ready for a stable release, it is published as a Pre-release and the README states this clearly.
+
+**Current state:** version `1.3.0-beta.1` was prepared as a Pre-release; `package.json`, `manifest.json`, the changelog, and README are synchronized. The remaining step is verifying the actual BRAT installation on a real device.
 
 ### TASK-003 — IDE-style synchronization conflict merging
 

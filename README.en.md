@@ -37,7 +37,7 @@ The plugin is not yet listed in Obsidian's official community plugin directory, 
 5. In **Settings → Community plugins**, refresh the list and enable **ObsYaDisk**.
 6. Open the ObsYaDisk settings, authorize the plugin, and select the remote folder.
 
-BRAT installs the latest GitHub Release or Pre-release together with `main.js`, `manifest.json`, and `styles.css`. At the moment this is version **1.2.1**. Code on `master` that has not been published as a release is not installed automatically; publishing the current unreleased version is tracked as [TASK-002](docs/TASKS.md).
+BRAT installs the latest GitHub Release or Pre-release together with `main.js`, `manifest.json`, and `styles.css`. At the moment this is pre-release **1.3.0-beta.1**, including IDE-style conflict merging, the folder browser, and the mobile synchronization indicator. It is published as a Pre-release because verification on real desktop/mobile installations is still in progress.
 
 To update, run **BRAT: Check for updates to all beta plugins and UPDATE**. Frozen-version installation is only needed for special scenarios.
 
