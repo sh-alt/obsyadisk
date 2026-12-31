@@ -1,3 +1,5 @@
+import type { TextMergeResult } from "./text-merge";
+
 export interface ObsYaDiskSettings {
 	/** Yandex OAuth token */
 	yandexToken: string;
@@ -73,17 +75,27 @@ export interface SyncFileState {
 	remoteMd5: string;
 }
 
+export type ConflictKind = "content" | "delete-modify";
+export type DeletedSide = "local" | "remote";
+
+export interface ConflictInfo {
+	path: string;
+	localModified: number;
+	remoteModified: number;
+	/** Expected local MD5, or an empty string when the local file is absent. */
+	localHash: string;
+	/** Expected remote MD5 or modification token, or an empty string when absent. */
+	remoteToken: string;
+	/** Content-addressed common-base snapshot, when one is known. */
+	baseHash?: string;
+	kind: ConflictKind;
+	deletedSide?: DeletedSide;
+	merge?: TextMergeResult;
+}
+
 export type SyncAction =
 	| { type: "upload"; path: string }
 	| { type: "download"; path: string }
 	| { type: "delete-local"; path: string }
 	| { type: "delete-remote"; path: string }
-	| { type: "conflict"; path: string; localModified: number; remoteModified: number };
-
-export interface ConflictInfo {
-	path: string;
-	localContent: string;
-	remoteContent: string;
-	localModified: number;
-	remoteModified: number;
-}
+	| ({ type: "conflict" } & ConflictInfo);

@@ -5,6 +5,7 @@
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
+		"test": "tsx --test src/text-merge.test.ts src/sync-base-store.test.ts && node esbuild.test.config.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
 	},
 	"keywords": [
@@ -21,11 +22,13 @@
 		"esbuild": "^0.19.0",
 		"obsidian": "latest",
 		"tslib": "2.6.2",
+		"tsx": "^4.23.18",
 		"typescript": "5.3.3"
 	},
 	"dependencies": {
 		"buffer": "^6.0.3",
 		"diff": "^5.1.0",
+		"diff3": "0.0.3",
 		"isomorphic-git": "^1.25.3",
 		"pako": "^2.1.0",
 		"process": "^0.11.10",

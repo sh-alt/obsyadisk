@@ -18,3 +18,21 @@ declare module "diff" {
 		options?: { context?: number }
 	): string;
 }
+
+declare module "diff3" {
+	export interface Diff3Conflict {
+		a: string[];
+		aIndex: number;
+		o: string[];
+		oIndex: number;
+		b: string[];
+		bIndex: number;
+	}
+
+	export type Diff3MergeBlock =
+		| { ok: string[]; conflict?: never }
+		| { ok?: never; conflict: Diff3Conflict };
+
+	function diff3Merge(a: string[], o: string[], b: string[]): Diff3MergeBlock[];
+	export default diff3Merge;
+}

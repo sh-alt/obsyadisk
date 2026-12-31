@@ -1,7 +1,9 @@
 import { Vault, Notice, normalizePath as obsNormalize } from "obsidian";
 import { YandexDiskClient } from "./yandex-disk-client";
 import { ObsYaDiskSettings, SyncAction, YaDiskResource } from "./types";
-import { isExcluded, computeMd5Hex, bufferToString, normalizePath } from "./utils";
+import { isExcluded, computeMd5Hex, stringToBuffer, normalizePath, promiseWithResolvers } from "./utils";
+import { decodeMergeText, mergeText, mergeTextWithoutBase } from "./text-merge";
+import { SyncBaseStore } from "./sync-base-store";
 
 export interface SyncState {
 	/** Map of relative path -> cached file state */
@@ -14,15 +16,20 @@ export interface SyncState {
 			remoteMd5: string;
 			lastSyncedHash: string;
 			lastSyncedRemoteHash: string;
+			/** SHA-256 key of the common-base snapshot, when the file is mergeable text */
+			baseHash?: string;
 		}
 	>;
 }
+
+type ConflictAction = Extract<SyncAction, { type: "conflict" }>;
 
 export class SyncEngine {
 	private vault: Vault;
 	private client: YandexDiskClient;
 	private settings: ObsYaDiskSettings;
 	private syncState: SyncState;
+	private baseStore: SyncBaseStore;
 	private isSyncing = false;
 	private abortRequested = false;
 	private lastSyncAborted = false;
@@ -32,6 +39,7 @@ export class SyncEngine {
 		this.client = client;
 		this.settings = settings;
 		this.syncState = { files: {} };
+		this.baseStore = new SyncBaseStore(vault.adapter);
 	}
 
 	updateSettings(settings: ObsYaDiskSettings) {
@@ -73,6 +81,15 @@ export class SyncEngine {
 	async saveState(): Promise<void> {
 		const statePath = obsNormalize(".obsyadisk-state.json");
 		await this.vault.adapter.write(statePath, JSON.stringify(this.syncState, null, 2));
+		try {
+			await this.baseStore.prune(
+				Object.values(this.syncState.files)
+					.map((file) => file.baseHash)
+					.filter((hash): hash is string => typeof hash === "string")
+			);
+		} catch (e) {
+			console.warn("ObsYaDisk: Could not prune base snapshots", e);
+		}
 	}
 
 	/** Build the remote path for a local file */
@@ -102,7 +119,39 @@ export class SyncEngine {
 		return result;
 	}
 
-	/** Perform a full sync cycle. Returns list of conflicts for UI handling. */
+	private remoteToken(resource: YaDiskResource): string {
+		return resource.md5 || resource.modified || "";
+	}
+
+	private remoteModifiedTime(resource: YaDiskResource): number {
+		const time = resource.modified ? new Date(resource.modified).getTime() : 0;
+		return Number.isNaN(time) ? 0 : time;
+	}
+
+	private createConflict(
+		path: string,
+		localModified: number,
+		remoteModified: number,
+		localHash: string,
+		remoteToken: string,
+		baseHash: string | undefined,
+		kind: ConflictAction["kind"] = "content",
+		deletedSide?: ConflictAction["deletedSide"]
+	): ConflictAction {
+		return {
+			type: "conflict",
+			path,
+			localModified,
+			remoteModified,
+			localHash,
+			remoteToken,
+			baseHash,
+			kind,
+			deletedSide,
+		};
+	}
+
+	/** Perform a full sync cycle. Returns list of unresolved conflicts for UI handling. */
 	async sync(onProgress?: (done: number, total: number, action: string) => void): Promise<SyncAction[]> {
 		if (this.isSyncing) {
 			new Notice("ObsYaDisk: Sync already in progress");
@@ -134,8 +183,8 @@ export class SyncEngine {
 			let remoteFiles: YaDiskResource[] = [];
 			try {
 				remoteFiles = await this.client.listAllFiles(remoteBase);
-			} catch (e: any) {
-				if (e.message?.includes("404")) {
+			} catch (e) {
+				if (e instanceof Error && e.message.includes("404")) {
 					// Remote folder doesn't exist yet, create it
 					await this.client.mkdir(remoteBase);
 				} else {
@@ -159,7 +208,9 @@ export class SyncEngine {
 			let yieldCounter = 0;
 			const maybeYield = async () => {
 				if (++yieldCounter % 20 === 0) {
-					await new Promise<void>(r => setTimeout(r, 0));
+					const { promise, resolve } = promiseWithResolvers<void>();
+					setTimeout(resolve, 0);
+					await promise;
 				}
 			};
 
@@ -183,31 +234,53 @@ export class SyncEngine {
 				if (!remote) {
 					// File exists locally but not remotely
 					if (state && state.lastSyncedRemoteHash) {
-						// Was previously synced -> deleted on remote
-						actions.push({ type: "delete-local", path: localPath });
+						if (state.localHash !== localHash) {
+							// Remote deletion vs local modification.
+							actions.push(this.createConflict(
+								localPath,
+								file.stat.mtime,
+								0,
+								localHash,
+								"",
+								state.baseHash,
+								"delete-modify",
+								"remote"
+							));
+						} else {
+							// Was previously synced and unchanged locally -> propagate remote deletion
+							actions.push({ type: "delete-local", path: localPath });
+						}
 					} else {
 						// New local file -> upload
 						actions.push({ type: "upload", path: localPath });
 					}
 				} else if (!state) {
-					// First encounter: no sync history for this file.
-					// If content matches remote → already in sync. Otherwise upload local.
-					if (localHash !== (remote.md5 || "")) {
-						actions.push({ type: "upload", path: localPath });
+					// First encounter with different content is a manual conflict, not an overwrite.
+					const remoteToken = this.remoteToken(remote);
+					if (localHash !== remoteToken) {
+						actions.push(this.createConflict(
+							localPath,
+							file.stat.mtime,
+							this.remoteModifiedTime(remote),
+							localHash,
+							remoteToken,
+							undefined
+						));
 					}
 				} else {
 					const localChanged = state.localHash !== localHash;
 					const remoteChanged =
-						(state.remoteMd5 || state.remoteHash) !== (remote.md5 || remote.modified);
+						(state.remoteMd5 || state.remoteHash) !== this.remoteToken(remote);
 
 					if (localChanged && remoteChanged) {
-						// Both changed since last sync -> conflict
-						actions.push({
-							type: "conflict",
-							path: localPath,
-							localModified: file.stat.mtime,
-							remoteModified: new Date(remote.modified).getTime(),
-						});
+						actions.push(this.createConflict(
+							localPath,
+							file.stat.mtime,
+							this.remoteModifiedTime(remote),
+							localHash,
+							this.remoteToken(remote),
+							state.baseHash
+						));
 					} else if (localChanged) {
 						actions.push({ type: "upload", path: localPath });
 					} else if (remoteChanged) {
@@ -222,8 +295,24 @@ export class SyncEngine {
 				if (!localFileMap.has(remotePath)) {
 					const state = this.syncState.files[remotePath];
 					if (state && state.lastSyncedHash) {
-						// Was previously synced -> deleted locally
-						actions.push({ type: "delete-remote", path: remotePath });
+						const remoteChanged =
+							(state.remoteMd5 || state.remoteHash) !== this.remoteToken(resource);
+						if (remoteChanged) {
+							// Local deletion vs remote modification.
+							actions.push(this.createConflict(
+								remotePath,
+								0,
+								this.remoteModifiedTime(resource),
+								"",
+								this.remoteToken(resource),
+								state.baseHash,
+								"delete-modify",
+								"local"
+							));
+						} else {
+							// Was previously synced and unchanged remotely -> propagate local deletion
+							actions.push({ type: "delete-remote", path: remotePath });
+						}
 					} else {
 						// New remote file -> download
 						actions.push({ type: "download", path: remotePath });
@@ -231,35 +320,49 @@ export class SyncEngine {
 				}
 			}
 
-			// 4. Execute non-conflict actions
+			// 4. Execute non-conflict actions and try automatic text merges for ask-mode conflicts
 			const executableActions = actions.filter(a => a.type !== "conflict");
 			let doneCount = 0;
 			onProgress?.(0, executableActions.length, "");
-			const downloadedPaths = new Set<string>();
+			const handledPaths = new Set<string>();
 
 			for (const action of actions) {
+				handledPaths.add(action.path);
 				if (this.abortRequested) {
 					console.log("ObsYaDisk: Sync aborted by user");
 					break;
 				}
 				try {
 					switch (action.type) {
-						case "upload":
-							await this.executeUpload(action.path);
+						case "upload": {
+							const content = await this.uploadLocalContent(action.path);
+							await this.recordSyncedContent(action.path, content);
 							break;
-						case "download":
-							await this.executeDownload(action.path);
-							downloadedPaths.add(action.path);
+						}
+						case "download": {
+							const content = await this.downloadRemoteContent(action.path);
+							await this.recordSyncedContent(action.path, content);
 							break;
+						}
 						case "delete-local":
 							await this.executeDeleteLocal(action.path);
 							break;
 						case "delete-remote":
 							await this.executeDeleteRemote(action.path);
 							break;
-						case "conflict":
-							conflicts.push(action);
+						case "conflict": {
+							const prepared = await this.prepareConflict(action);
+							if (prepared.merge?.clean && prepared.merge.mergedText !== null) {
+								try {
+									await this.applyMergedContent(prepared, prepared.merge.mergedText);
+									break;
+								} catch (e) {
+									console.error(`ObsYaDisk: Auto-merge failed for ${action.path}:`, e);
+								}
+							}
+							conflicts.push(prepared);
 							break;
+						}
 					}
 					if (action.type !== "conflict") {
 						doneCount++;
@@ -271,30 +374,46 @@ export class SyncEngine {
 				}
 			}
 
-			// 5. Update sync state using cached data — zero extra API calls
+			// 5. Refresh state for untouched converged files. Failed operations and unresolved
+			// conflicts are deliberately skipped, so they are retried or shown again next cycle.
 			for (const [localPath, file] of localFileMap) {
+				if (handledPaths.has(localPath)) continue;
 				const remote = remoteFileMap.get(localPath);
-				const remoteMd5 = remote?.md5 ?? "";
-				const remoteHash = remote?.modified ?? "";
-				const wasDownloaded = downloadedPaths.has(localPath);
-				// For downloaded files, local content is now equal to remote
-				const localHash = wasDownloaded
-					? remoteMd5
-					: (localHashCache.get(localPath) ?? "");
-				// mtime: use 0 for downloaded files so next sync re-checks them
-				const mtime = wasDownloaded ? 0 : (file.stat.mtime ?? 0);
+				if (!remote) continue;
+
+				const state = this.syncState.files[localPath];
+				let baseHash = state?.baseHash;
+				if (!baseHash) {
+					try {
+						const content = await this.vault.adapter.readBinary(obsNormalize(localPath));
+						if (decodeMergeText(content) !== null) {
+							baseHash = await this.baseStore.put(content);
+						}
+					} catch (e) {
+						console.warn(`ObsYaDisk: Could not store base snapshot for ${localPath}:`, e);
+					}
+				}
+
 				this.syncState.files[localPath] = {
-					localHash,
-					mtime,
-					remoteHash,
-					remoteMd5,
-					lastSyncedHash: localHash,
-					lastSyncedRemoteHash: remoteHash,
+					localHash: localHashCache.get(localPath) ?? "",
+					mtime: file.stat.mtime ?? 0,
+					remoteHash: remote.modified ?? "",
+					remoteMd5: remote.md5 ?? "",
+					lastSyncedHash: localHashCache.get(localPath) ?? "",
+					lastSyncedRemoteHash: remote.modified || remote.md5 || "",
+					baseHash,
 				};
 			}
-			await this.saveState();
 
-			this.settings.lastSyncTimestamp = new Date().toISOString();
+			// Remove bookkeeping for files absent on both sides. Entries for unresolved
+			// delete/modify conflicts are retained because exactly one side still exists.
+			for (const path of Object.keys(this.syncState.files)) {
+				if (!localFileMap.has(path) && !remoteFileMap.has(path)) {
+					delete this.syncState.files[path];
+				}
+			}
+
+			await this.saveState();
 		} catch (e) {
 			console.error("ObsYaDisk: Sync error:", e);
 			new Notice(`ObsYaDisk: Sync failed — ${(e as Error).message}`);
@@ -307,16 +426,61 @@ export class SyncEngine {
 		return conflicts;
 	}
 
-	/** Upload a local file to remote */
-	async executeUpload(localPath: string): Promise<void> {
-		const file = this.vault.getAbstractFileByPath(localPath);
-		if (!file) return;
-		const content = await this.vault.adapter.readBinary(localPath);
-		await this.client.uploadFile(this.remotePath(localPath), content);
+	private async prepareConflict(conflict: ConflictAction): Promise<ConflictAction> {
+		if (conflict.kind !== "content" || this.settings.conflictStrategy !== "ask") return conflict;
+		try {
+			const [localContent, remoteContent, baseContent] = await Promise.all([
+				this.vault.adapter.readBinary(obsNormalize(conflict.path)),
+				this.client.downloadFile(this.remotePath(conflict.path)),
+				this.baseStore.get(conflict.baseHash),
+			]);
+
+			if (computeMd5Hex(localContent) !== conflict.localHash) return conflict;
+			if (/^[0-9a-f]{32}$/i.test(conflict.remoteToken) && computeMd5Hex(remoteContent) !== conflict.remoteToken.toLowerCase()) {
+				return conflict;
+			}
+			const currentText = decodeMergeText(localContent);
+			const incomingText = decodeMergeText(remoteContent);
+			if (currentText === null || incomingText === null) return conflict;
+
+			const baseText = baseContent === null ? null : decodeMergeText(baseContent);
+			const merge = baseText !== null
+				? mergeText(baseText, currentText, incomingText)
+				: mergeTextWithoutBase(currentText, incomingText);
+			return { ...conflict, merge };
+		} catch (e) {
+			console.warn(`ObsYaDisk: Could not prepare merge for ${conflict.path}:`, e);
+			return conflict;
+		}
 	}
 
-	/** Download a remote file to local vault */
-	async executeDownload(localPath: string): Promise<void> {
+	private async assertConflictUnchanged(conflict: ConflictAction): Promise<void> {
+		const normalizedPath = obsNormalize(conflict.path);
+		const localExists = await this.vault.adapter.exists(normalizedPath);
+		const localHash = localExists
+			? computeMd5Hex(await this.vault.adapter.readBinary(normalizedPath))
+			: "";
+		if (localHash !== conflict.localHash) {
+			throw new Error(`Local version of ${conflict.path} changed while resolving the conflict`);
+		}
+
+		const remote = await this.client.getResource(this.remotePath(conflict.path));
+		const remoteToken = remote ? this.remoteToken(remote) : "";
+		if (remoteToken !== conflict.remoteToken) {
+			throw new Error(`Remote version of ${conflict.path} changed while resolving the conflict`);
+		}
+	}
+
+	private async uploadLocalContent(localPath: string): Promise<ArrayBuffer> {
+		if (!(await this.vault.adapter.exists(localPath))) {
+			throw new Error(`Local file no longer exists: ${localPath}`);
+		}
+		const content = await this.vault.adapter.readBinary(localPath);
+		await this.client.uploadFile(this.remotePath(localPath), content);
+		return content;
+	}
+
+	private async downloadRemoteContent(localPath: string): Promise<ArrayBuffer> {
 		// Guard against path traversal
 		if (localPath.split("/").some((seg) => seg === "..")) {
 			throw new Error(`Path traversal detected: ${localPath}`);
@@ -331,6 +495,17 @@ export class SyncEngine {
 		}
 
 		await this.vault.adapter.writeBinary(obsNormalize(localPath), content);
+		return content;
+	}
+
+	/** Upload a local file to remote without advancing sync state (used by force upload). */
+	async executeUpload(localPath: string): Promise<void> {
+		await this.uploadLocalContent(localPath);
+	}
+
+	/** Download a remote file to local vault without advancing sync state (used by force download). */
+	async executeDownload(localPath: string): Promise<void> {
+		await this.downloadRemoteContent(localPath);
 	}
 
 	/** Delete a local file */
@@ -345,109 +520,97 @@ export class SyncEngine {
 	async executeDeleteRemote(localPath: string): Promise<void> {
 		try {
 			await this.client.deleteResource(this.remotePath(localPath));
-		} catch {
-			// Ignore if already gone
+		} catch (e) {
+			const message = e instanceof Error ? e.message : String(e);
+			if (!message.includes("404")) throw e;
 		}
 		delete this.syncState.files[localPath];
 	}
 
-	/** Resolve a conflict by choosing a side */
+	private async recordSyncedContent(localPath: string, content: ArrayBuffer): Promise<void> {
+		const localHash = computeMd5Hex(content);
+		const resource = await this.client.getResource(this.remotePath(localPath));
+		if (!resource) throw new Error(`Remote file is missing after transfer: ${localPath}`);
+		if (resource.md5 && resource.md5 !== localHash) {
+			throw new Error(`Remote hash does not match transferred content for ${localPath}`);
+		}
+
+		let baseHash: string | undefined;
+		if (decodeMergeText(content) !== null) {
+			baseHash = await this.baseStore.put(content);
+		}
+		this.syncState.files[localPath] = {
+			localHash,
+			mtime: 0,
+			remoteHash: resource.modified,
+			remoteMd5: resource.md5 || localHash,
+			lastSyncedHash: localHash,
+			lastSyncedRemoteHash: resource.modified || resource.md5 || localHash,
+			baseHash,
+		};
+	}
+
+	private async applyMergedContent(conflict: ConflictAction, mergedText: string): Promise<void> {
+		if (conflict.kind !== "content") throw new Error("Text merge is not available for delete conflicts");
+		await this.assertConflictUnchanged(conflict);
+		const content = stringToBuffer(mergedText);
+		await this.client.uploadFile(this.remotePath(conflict.path), content);
+		await this.vault.adapter.writeBinary(obsNormalize(conflict.path), content);
+		await this.recordSyncedContent(conflict.path, content);
+	}
+
+	/** Resolve a conflict by choosing the current local state or the incoming remote state. */
 	async resolveConflict(
-		localPath: string,
+		conflict: ConflictAction,
 		resolution: "local" | "remote"
 	): Promise<void> {
-		if (resolution === "local") {
-			await this.executeUpload(localPath);
+		await this.assertConflictUnchanged(conflict);
+
+		if (conflict.kind === "delete-modify") {
+			if (conflict.deletedSide === "local") {
+				if (resolution === "local") {
+					await this.executeDeleteRemote(conflict.path);
+				} else {
+					const content = await this.downloadRemoteContent(conflict.path);
+					await this.recordSyncedContent(conflict.path, content);
+				}
+			} else {
+				if (resolution === "local") {
+					const content = await this.uploadLocalContent(conflict.path);
+					await this.recordSyncedContent(conflict.path, content);
+				} else {
+					await this.executeDeleteLocal(conflict.path);
+				}
+			}
+		} else if (resolution === "local") {
+			const content = await this.uploadLocalContent(conflict.path);
+			await this.recordSyncedContent(conflict.path, content);
 		} else {
-			await this.executeDownload(localPath);
+			const content = await this.downloadRemoteContent(conflict.path);
+			await this.recordSyncedContent(conflict.path, content);
 		}
-		// Update state for just this one file (single API call)
-		await this.updateSingleFileState(localPath);
 		await this.saveState();
 	}
 
-	private async updateSingleFileState(localPath: string): Promise<void> {
-		try {
-			const buf = await this.vault.adapter.readBinary(obsNormalize(localPath));
-			const localHash = computeMd5Hex(buf);
-			let remoteMd5 = localHash;
-			let remoteHash = "";
-			try {
-				const resource = await this.client.getResource(this.remotePath(localPath));
-				if (resource) {
-					remoteMd5 = resource.md5 || localHash;
-					remoteHash = resource.modified;
-				}
-			} catch { /* remote may not exist yet */ }
-			this.syncState.files[localPath] = {
-				localHash,
-				mtime: 0,
-				remoteHash,
-				remoteMd5,
-				lastSyncedHash: localHash,
-				lastSyncedRemoteHash: remoteHash,
-			};
-		} catch { /* skip unreadable */ }
+	/** Apply a user-reviewed text merge for one content conflict. */
+	async resolveMergedConflict(conflict: ConflictAction, mergedText: string): Promise<void> {
+		await this.applyMergedContent(conflict, mergedText);
+		await this.saveState();
 	}
 
-	/** Get text content of a local file */
+	/** Get text content of a local file; unlike the diff preview fallback, errors stay errors. */
 	async getLocalText(path: string): Promise<string> {
-		try {
-			return await this.vault.adapter.read(obsNormalize(path));
-		} catch {
-			return "";
-		}
+		const content = await this.vault.adapter.readBinary(obsNormalize(path));
+		const text = decodeMergeText(content);
+		if (text === null) throw new Error(`${path} is not mergeable UTF-8 text`);
+		return text;
 	}
 
-	/** Download and return text content of a remote file */
+	/** Download and return text content of a remote file. */
 	async getRemoteText(path: string): Promise<string> {
-		try {
-			const buf = await this.client.downloadFile(this.remotePath(path));
-			return new TextDecoder().decode(buf);
-		} catch {
-			return "";
-		}
-	}
-
-	/** Rebuild sync state from current local and remote files */
-	private async rebuildState(): Promise<void> {
-		const localFiles = this.vault.getFiles().filter(
-			(f) =>
-				!f.path.startsWith(".obsyadisk-git") &&
-				!f.path.startsWith(".obsyadisk-state") &&
-				!isExcluded(f.path, this.settings.excludePatterns)
-		);
-
-		for (const file of localFiles) {
-			const p = normalizePath(file.path);
-			try {
-				const content = await this.vault.readBinary(file);
-				const hash = computeMd5Hex(content);
-
-				// Try to get remote info
-				let remoteHash = "";
-				let remoteMd5 = "";
-				try {
-					const resource = await this.client.getResource(this.remotePath(p));
-					if (resource) {
-						remoteHash = resource.modified;
-						remoteMd5 = resource.md5 || "";
-					}
-				} catch {
-					// Remote doesn't exist
-				}
-
-				this.syncState.files[p] = {
-					localHash: hash,
-					mtime: 0,
-					remoteHash,
-					remoteMd5,
-					lastSyncedHash: hash,
-					lastSyncedRemoteHash: remoteHash,
-				};
-			} catch {
-				// Skip unreadable files
-			}
-		}
+		const content = await this.client.downloadFile(this.remotePath(path));
+		const text = decodeMergeText(content);
+		if (text === null) throw new Error(`${path} is not mergeable UTF-8 text`);
+		return text;
 	}
 }

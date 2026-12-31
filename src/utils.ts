@@ -63,6 +63,28 @@ export function normalizePath(p: string): string {
 	return p.replace(/\\/g, "/").replace(/^\/+/, "");
 }
 
+export interface PromiseResolvers<T> {
+	promise: Promise<T>;
+	resolve: (value: T | PromiseLike<T>) => void;
+	reject: (reason?: unknown) => void;
+}
+
+/** Promise.withResolvers with a fallback for the older WebViews allowed by minAppVersion 1.4. */
+export function promiseWithResolvers<T>(): PromiseResolvers<T> {
+	// TypeScript 5.3 predates the standard declaration; runtime support is checked explicitly.
+	const promiseConstructor = Promise as PromiseConstructor & {
+		withResolvers?: () => PromiseResolvers<T>;
+	};
+	if (typeof promiseConstructor.withResolvers === "function") return promiseConstructor.withResolvers();
+	let resolvePromise!: (value: T | PromiseLike<T>) => void;
+	let rejectPromise!: (reason?: unknown) => void;
+	const promise = new Promise<T>((resolve, reject) => {
+		resolvePromise = resolve;
+		rejectPromise = reject;
+	});
+	return { promise, resolve: resolvePromise, reject: rejectPromise };
+}
+
 /** Simple debounce */
 export function debounce<T extends (...args: any[]) => any>(
 	fn: T,

@@ -20,9 +20,12 @@ import { GitVersioning } from "./git-versioning";
 import { ObsYaDiskSettingTab } from "./settings-tab";
 import { ConflictModal } from "./conflict-modal";
 import { VersionHistoryModal } from "./version-history-modal";
-import { isExcluded } from "./utils";
+import { MobileSyncProgress } from "./mobile-sync-progress";
+import { isExcluded, promiseWithResolvers } from "./utils";
 
-const YADISK_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>`;
+// Cloud + stack of snapshots — designed at claude.ai/design (project "Иконка синхронизации
+// облако"), stroke-width 1.75 to match Lucide's native Obsidian icon weight.
+const YADISK_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15.91 12.94H9.87a4.97 4.97 0 1 1 4.76-6.39h1.27a3.2 3.2 0 1 1 0 6.39Z"></path><path d="M9.6 17.4v-1.3h7.1a1.6 1.6 0 0 1 1.6 1.6v3.4h-3"></path><rect x="5.7" y="17.4" width="9.6" height="4.9" rx="1.8"></rect></svg>`;
 
 export default class ObsYaDiskPlugin extends Plugin {
 	settings: ObsYaDiskSettings = DEFAULT_SETTINGS;
@@ -30,6 +33,8 @@ export default class ObsYaDiskPlugin extends Plugin {
 	private oauth!: YandexOAuth;
 	syncEngine!: SyncEngine;
 	gitVersioning!: GitVersioning;
+	private mobileProgress: MobileSyncProgress | null = null;
+	private isHandlingConflicts = false;
 
 	private syncTimer: ReturnType<typeof setInterval> | null = null;
 	private syncDoneTimer: ReturnType<typeof setTimeout> | null = null;
@@ -47,6 +52,7 @@ export default class ObsYaDiskPlugin extends Plugin {
 		this.yadiskClient = new YandexDiskClient(this.settings.yandexToken);
 		this.syncEngine = new SyncEngine(this.app.vault, this.yadiskClient, this.settings);
 		this.gitVersioning = new GitVersioning(this.app.vault);
+		this.mobileProgress = new MobileSyncProgress(() => this.requestStopSync());
 		this.initOAuth();
 
 		// Register obsidian:// protocol handler for OAuth callback
@@ -63,19 +69,49 @@ export default class ObsYaDiskPlugin extends Plugin {
 			}
 		}
 
-		// Register ribbon icon
+		// Register ribbon icon — opens a quick-action menu instead of triggering sync directly
 		addIcon("obsyadisk", YADISK_ICON);
-		this.ribbonIconEl = this.addRibbonIcon("obsyadisk", "ObsYaDisk: Синхронизировать", () => {
+		this.ribbonIconEl = this.addRibbonIcon("obsyadisk", "ObsYaDisk", (evt: MouseEvent) => {
+			const menu = new Menu();
+
 			if (this.syncEngine.getIsSyncing()) {
-				if (this.syncEngine.isAbortRequested()) {
-					new Notice("ObsYaDisk: Дождитесь завершения остановки...");
-				} else {
-					this.syncEngine.abort();
-					this.updateStatusBar("stopping");
-				}
+				menu.addItem((item: MenuItem) =>
+					item
+						.setTitle(
+							this.syncEngine.isAbortRequested() ? "Остановка..." : "Остановить синхронизацию"
+						)
+						.setIcon("octagon-x")
+						.setDisabled(this.syncEngine.isAbortRequested())
+						.onClick(() => this.requestStopSync())
+				);
 			} else {
-				this.runSync();
+				menu.addItem((item: MenuItem) =>
+					item
+						.setTitle("Синхронизировать")
+						.setIcon("refresh-cw")
+						.onClick(() => this.runSync())
+				);
 			}
+
+			menu.addItem((item: MenuItem) =>
+				item
+					.setTitle("История версий (Git)")
+					.setIcon("history")
+					.onClick(() => new VersionHistoryModal(this.app, this.gitVersioning).open())
+			);
+
+			menu.addItem((item: MenuItem) =>
+				item
+					.setTitle("Настройки ObsYaDisk")
+					.setIcon("settings")
+					.onClick(() => {
+						const setting = (this.app as any).setting;
+						setting.open();
+						setting.openTabById(this.manifest.id);
+					})
+			);
+
+			menu.showAtMouseEvent(evt);
 		});
 
 		// Status bar
@@ -92,14 +128,7 @@ export default class ObsYaDiskPlugin extends Plugin {
 		this.addCommand({
 			id: "obsyadisk-stop-sync",
 			name: "Остановить синхронизацию",
-			callback: () => {
-				if (this.syncEngine.getIsSyncing() && !this.syncEngine.isAbortRequested()) {
-					this.syncEngine.abort();
-					this.updateStatusBar("stopping");
-				} else if (!this.syncEngine.getIsSyncing()) {
-					new Notice("ObsYaDisk: Синхронизация не выполняется");
-				}
-			},
+			callback: () => this.requestStopSync(),
 		});
 
 		this.addCommand({
@@ -190,7 +219,20 @@ export default class ObsYaDiskPlugin extends Plugin {
 			clearTimeout(this.fileChangeTimer);
 			this.fileChangeTimer = null;
 		}
+		this.mobileProgress?.destroy();
+		this.mobileProgress = null;
 		console.log("ObsYaDisk plugin unloaded");
+	}
+
+	/** Request cancellation from any UI entry point (command, ribbon, mobile indicator). */
+	private requestStopSync() {
+		if (this.syncEngine.getIsSyncing() && !this.syncEngine.isAbortRequested()) {
+			this.syncEngine.abort();
+			this.updateStatusBar("stopping");
+			this.mobileProgress?.setState("stopping");
+		} else if (!this.syncEngine.getIsSyncing()) {
+			new Notice("ObsYaDisk: Синхронизация не выполняется");
+		}
 	}
 
 	async loadSettings() {
@@ -348,35 +390,39 @@ export default class ObsYaDiskPlugin extends Plugin {
 			return;
 		}
 
-		if (this.syncEngine.getIsSyncing()) {
+		if (this.syncEngine.getIsSyncing() || this.isHandlingConflicts) {
 			new Notice("ObsYaDisk: Синхронизация уже выполняется");
 			return;
 		}
 
 		this.updateStatusBar("syncing");
+		this.mobileProgress?.show();
 
 		try {
 			// Run sync
 			const conflicts = await this.syncEngine.sync((done, total, file) => {
-				if (!this.statusTextEl) return;
-				if (total === 0) {
-					this.statusTextEl.setText("анализ...");
-				} else {
-					const pct = Math.round((done / total) * 100);
-					this.statusTextEl.setText(`${done}/${total} (${pct}%)`);
-				}
+				const progress = total === 0
+					? "анализ..."
+					: `${done}/${total} (${Math.round((done / total) * 100)}%)`;
+				if (this.statusTextEl) this.statusTextEl.setText(progress);
+				this.mobileProgress?.update(done, total);
 			});
 
 			// Check if sync was stopped by user
 			if (this.syncEngine.wasAborted()) {
 				this.updateStatusBar("stopped");
+				this.mobileProgress?.setState("stopped");
 				await this.saveSettings();
 				return;
 			}
 
-			// Handle conflicts
-			if (conflicts.length > 0) {
-				this.handleConflicts(conflicts);
+			// Handle conflicts before versioning or reporting completion
+			const conflictsResolved = await this.handleConflicts(conflicts);
+			if (!conflictsResolved) {
+				this.updateStatusBar("stopped");
+				this.mobileProgress?.setState("stopped", "конфликты не разрешены");
+				await this.saveSettings();
+				return;
 			}
 
 			// Git commit — one per sync, only if user files actually changed
@@ -398,36 +444,51 @@ export default class ObsYaDiskPlugin extends Plugin {
 				);
 			}
 			this.updateStatusBar("done");
+			this.mobileProgress?.setState("done");
 			await this.saveSettings();
 		} catch (e) {
 			console.error("ObsYaDisk: Sync failed:", e);
 			new Notice(`ObsYaDisk: Ошибка синхронизации — ${(e as Error).message}`);
 			this.updateStatusBar("error");
+			this.mobileProgress?.setState("error", (e as Error).message);
 		}
 	}
 
-	private handleConflicts(conflicts: SyncAction[]) {
-		const strategy = this.settings.conflictStrategy;
+	private async handleConflicts(conflicts: SyncAction[]): Promise<boolean> {
+		if (conflicts.length === 0) return true;
+		this.isHandlingConflicts = true;
+		try {
+			const strategy = this.settings.conflictStrategy;
 
-		if (strategy === "prefer-local") {
-			for (const c of conflicts) {
-				if (c.type === "conflict") {
-					this.syncEngine.resolveConflict(c.path, "local");
+			if (strategy === "prefer-local") {
+				for (const c of conflicts) {
+					if (c.type === "conflict") {
+						await this.syncEngine.resolveConflict(c, "local");
+					}
 				}
+				new Notice(`ObsYaDisk: ${conflicts.length} конфликтов разрешено (текущая версия)`);
+				return true;
 			}
-			new Notice(`ObsYaDisk: ${conflicts.length} конфликтов разрешено (локальная версия)`);
-		} else if (strategy === "prefer-remote") {
-			for (const c of conflicts) {
-				if (c.type === "conflict") {
-					this.syncEngine.resolveConflict(c.path, "remote");
+
+			if (strategy === "prefer-remote") {
+				for (const c of conflicts) {
+					if (c.type === "conflict") {
+						await this.syncEngine.resolveConflict(c, "remote");
+					}
 				}
+				new Notice(`ObsYaDisk: ${conflicts.length} конфликтов разрешено (входящая версия)`);
+				return true;
 			}
-			new Notice(`ObsYaDisk: ${conflicts.length} конфликтов разрешено (удалённая версия)`);
-		} else {
+
 			// strategy === "ask"
+			const { promise, resolve } = promiseWithResolvers<boolean>();
 			new ConflictModal(this.app, conflicts, this.syncEngine, () => {
 				new Notice("ObsYaDisk: Все конфликты разрешены ✓");
-			}).open();
+				resolve(true);
+			}, () => resolve(false)).open();
+			return await promise;
+		} finally {
+			this.isHandlingConflicts = false;
 		}
 	}
 

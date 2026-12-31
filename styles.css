@@ -1,5 +1,81 @@
 /* ObsYaDisk Plugin Styles */
 
+/* Folder Picker Modal */
+.obsyadisk-folder-picker {
+	max-width: 500px;
+}
+
+.obsyadisk-folder-crumbs {
+	margin-bottom: 12px;
+	font-size: 0.9em;
+	color: var(--text-muted);
+}
+
+.obsyadisk-folder-crumb {
+	cursor: pointer;
+	color: var(--text-accent);
+}
+
+.obsyadisk-folder-crumb:hover {
+	text-decoration: underline;
+}
+
+.obsyadisk-folder-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	max-height: 320px;
+	overflow-y: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	padding: 4px;
+	margin-bottom: 12px;
+}
+
+.obsyadisk-folder-row {
+	padding: 6px 10px;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.obsyadisk-folder-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.obsyadisk-folder-empty {
+	color: var(--text-muted);
+	padding: 6px 10px;
+	margin: 0;
+}
+
+.obsyadisk-folder-create {
+	margin-bottom: 12px;
+}
+
+.obsyadisk-folder-create-form {
+	display: flex;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.obsyadisk-folder-create-input {
+	flex: 1;
+}
+
+.obsyadisk-folder-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.obsyadisk-folder-current {
+	font-size: 0.85em;
+	overflow-wrap: anywhere;
+}
+
 /* Status bar */
 .obsyadisk-status {
 	display: inline-flex;
@@ -343,4 +419,174 @@
 	font-size: 0.8em;
 	padding: 2px 8px;
 	height: auto;
+}
+
+/* Mobile sync progress indicator */
+.obsyadisk-mobile-progress {
+	position: fixed;
+	top: calc(10px + env(safe-area-inset-top, 0px));
+	left: 12px;
+	right: 12px;
+	z-index: 100;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	max-width: 480px;
+	margin: 0 auto;
+	padding: 10px 12px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	background: var(--background-primary);
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+
+.obsyadisk-mobile-progress-icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	color: var(--text-muted);
+}
+
+.obsyadisk-mobile-progress-icon.obsyadisk-spin svg {
+	animation: obsyadisk-spin 1s linear infinite;
+}
+
+.obsyadisk-mobile-progress-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.obsyadisk-mobile-progress-status {
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.2;
+}
+
+.obsyadisk-mobile-progress-detail {
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: 12px;
+	line-height: 1.3;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.obsyadisk-mobile-progress-stop {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	background: var(--background-secondary);
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+.obsyadisk-mobile-progress-stop:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+/* Merge modal */
+.obsyadisk-conflict-resolving {
+	opacity: 0.65;
+	pointer-events: none;
+}
+
+.obsyadisk-conflict-kind {
+	margin-top: 4px;
+	color: var(--text-warning);
+	font-size: 12px;
+}
+
+.obsyadisk-merge-modal-wide {
+	max-width: 920px;
+}
+
+.obsyadisk-merge-description {
+	color: var(--text-muted);
+}
+
+.obsyadisk-merge-block {
+	margin: 14px 0;
+	padding: 12px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	background: var(--background-secondary);
+}
+
+.obsyadisk-merge-versions {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.obsyadisk-merge-version {
+	min-width: 0;
+}
+
+.obsyadisk-merge-version-text {
+	overflow: auto;
+	max-height: 220px;
+	margin: 6px 0 0;
+	padding: 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	background: var(--background-primary);
+	font-size: 12px;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.obsyadisk-merge-base .obsyadisk-merge-version-text {
+	color: var(--text-muted);
+}
+
+.obsyadisk-merge-current .obsyadisk-merge-version-text {
+	border-color: var(--color-green);
+}
+
+.obsyadisk-merge-incoming .obsyadisk-merge-version-text {
+	border-color: var(--color-blue);
+}
+
+.obsyadisk-merge-choice-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+.obsyadisk-merge-choice-selected {
+	border-color: var(--interactive-accent);
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.obsyadisk-merge-preview {
+	overflow: auto;
+	max-height: 300px;
+	padding: 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	background: var(--background-secondary);
+	font-size: 12px;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.obsyadisk-merge-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+@media (max-width: 700px) {
+	.obsyadisk-merge-versions {
+		grid-template-columns: 1fr;
+	}
 }

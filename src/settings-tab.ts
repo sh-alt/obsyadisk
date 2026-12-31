@@ -1,5 +1,6 @@
-import { App, PluginSettingTab, Setting, Notice } from "obsidian";
+import { App, PluginSettingTab, Setting, Notice, TextComponent } from "obsidian";
 import type ObsYaDiskPlugin from "./main";
+import { FolderPickerModal } from "./folder-picker-modal";
 
 export class ObsYaDiskSettingTab extends PluginSettingTab {
 	plugin: ObsYaDiskPlugin;
@@ -127,19 +128,39 @@ export class ObsYaDiskSettingTab extends PluginSettingTab {
 		// --- Sync section ---
 		containerEl.createEl("h2", { text: "Синхронизация" });
 
+		let remoteFolderText: TextComponent;
 		new Setting(containerEl)
 			.setName("Папка на Яндекс.Диске")
 			.setDesc(
 				"Путь к папке на Яндекс.Диске для этого хранилища. Каждому vault — своя папка."
 			)
-			.addText((text) =>
+			.addText((text) => {
+				remoteFolderText = text;
 				text
 					.setPlaceholder("/ObsidianSync/MyVault")
 					.setValue(this.plugin.settings.remoteFolderPath)
 					.onChange(async (value) => {
 						this.plugin.settings.remoteFolderPath = value.trim();
 						await this.plugin.saveSettings();
-					})
+					});
+			})
+			.addButton((btn) =>
+				btn.setButtonText("Обзор...").onClick(() => {
+					if (!this.plugin.settings.yandexToken) {
+						new Notice("ObsYaDisk: Сначала авторизуйтесь");
+						return;
+					}
+					new FolderPickerModal(
+						this.app,
+						this.plugin.yadiskClient,
+						this.plugin.settings.remoteFolderPath || "/",
+						async (path) => {
+							this.plugin.settings.remoteFolderPath = path;
+							await this.plugin.saveSettings();
+							remoteFolderText.setValue(path);
+						}
+					).open();
+				})
 			);
 
 		new Setting(containerEl)
@@ -179,7 +200,7 @@ export class ObsYaDiskSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Стратегия конфликтов")
-			.setDesc("Что делать, когда файл изменён и локально, и удалённо")
+			.setDesc("Что делать, когда файл изменён и локально, и удалённо. В режиме «Спрашивать» непересекающиеся текстовые изменения объединяются автоматически")
 			.addDropdown((drop) =>
 				drop
 					.addOption("ask", "Спрашивать")
